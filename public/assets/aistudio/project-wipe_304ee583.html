@@ -1,0 +1,1013 @@
+<!doctype html>
+<!--
+  Project Wipe
+  A portfolio project view: a card on the left (title, three label / body sections, a CTA
+  pill, prev / next buttons) and a tall photo on the right. Prev / next (or the arrow keys)
+  makes the card sweep across the whole screen (ease-in), hold, swap the project underneath
+  while it covers everything, then pull back (ease-out) as the new title and sections
+  stagger in again. On load the first project opens with a FLIP from a single centred
+  square tile; the close button (or Escape) returns the photo to that tile, and clicking the
+  tile opens it again. On narrow or portrait screens the photo sits on top, the card runs
+  along the bottom and the wipe grows the card upwards.
+
+  Dependencies: none (plain JavaScript, CSS transitions and the Web Animations API).
+
+  Tweak (constants at the top of the script, CSS at the top of the style):
+    - SWITCH_EXPAND_MS / SWITCH_EXPAND_EASE: 1200ms, cubic-bezier(0.6, 0, 0.85, 0) (ease-in)
+    - SWITCH_HOLD_MS: 167ms at full coverage
+    - SWITCH_RETRACT_MS / SWITCH_RETRACT_EASE: 1533ms, cubic-bezier(0.15, 0.85, 0.25, 1) (ease-out)
+    - SWITCH_TEXT_IN_DELAY: the new text starts 60ms after the retract
+    - Text stagger (CSS): title 120ms, sections 260 / 380 / 500ms, CTA 640ms, nav 760ms;
+      each fades 520ms and rises 10px over 600ms on cubic-bezier(0.2, 0.7, 0.2, 1)
+    - OPEN_DURATION / CLOSE_DURATION: 720 / 620ms tile ↔ photo FLIP, cubic-bezier(0.2, 0.7, 0.2, 1)
+    - IMAGE_OPEN_DELAY 180ms, TEXT_STAGGER 450ms after the photo lands, ENTRY_DELAY 900ms on load
+    - DETAIL_MARGIN 32px around the photo; IMAGE_TOP (raise it if you have a fixed header)
+    - --card-bg / --body: the card colours
+
+  From the Paul Hamilton portfolio site (own project).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project Wipe</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: #fff;
+        color: #000;
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          Helvetica,
+          Arial,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .pw {
+        --card-bg: #efefef;
+        --divider: rgb(0 0 0 / 0.12);
+        --body: rgb(0 0 0 / 0.62);
+        --ease-elegant: cubic-bezier(0.2, 0.7, 0.2, 1);
+        --pad-x: 88px;
+        --pad-y: 84px;
+        --cta-bottom: 56px;
+
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        touch-action: manipulation;
+      }
+
+      /* Left card: flush to the top / left / bottom. Its size is set by the script (anchored
+       bottom-left), so it can sweep across the whole screen. */
+      .pw-card {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        z-index: 2; /* above the photo during the wipe */
+        overflow: hidden;
+        padding: var(--pad-y) var(--pad-x);
+        background: var(--card-bg);
+        opacity: 0; /* the card surface fades in first */
+        pointer-events: none;
+        transition: opacity 360ms ease;
+      }
+
+      .pw.text-in .pw-card {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      /* Children stagger in one by one */
+      .pw-title,
+      .pw-section,
+      .pw-cta {
+        opacity: 0;
+        transform: translateY(10px);
+        transition:
+          opacity 520ms ease,
+          transform 600ms var(--ease-elegant);
+      }
+
+      .pw.text-in .pw-title,
+      .pw.text-in .pw-section,
+      .pw.text-in .pw-cta {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .pw.text-in .pw-title {
+        transition-delay: 120ms;
+      }
+      .pw.text-in .pw-section:nth-of-type(1) {
+        transition-delay: 260ms;
+      }
+      .pw.text-in .pw-section:nth-of-type(2) {
+        transition-delay: 380ms;
+      }
+      .pw.text-in .pw-section:nth-of-type(3) {
+        transition-delay: 500ms;
+      }
+      .pw.text-in .pw-cta {
+        transition-delay: 640ms;
+      }
+
+      /* On close, drop all stagger so the card empties fast and in sync */
+      .pw.closing .pw-title,
+      .pw.closing .pw-section,
+      .pw.closing .pw-cta,
+      .pw.closing .pw-card,
+      .pw.closing .pw-nav,
+      .pw.closing .pw-close {
+        transition:
+          opacity 220ms ease,
+          transform 260ms var(--ease-elegant) !important;
+        transition-delay: 0ms !important;
+      }
+
+      .pw-title {
+        margin: 0 0 56px;
+        font-weight: 400;
+        font-size: clamp(56px, 7vw, 104px);
+        line-height: 1.02;
+        letter-spacing: -0.01em;
+      }
+
+      .pw-section {
+        max-width: 420px;
+        padding-bottom: 28px;
+        margin-bottom: 28px;
+        border-bottom: 1px solid var(--divider);
+      }
+
+      .pw-label {
+        margin-bottom: 14px;
+        font-weight: 500;
+        font-size: 11px;
+        line-height: 1.6;
+        letter-spacing: 0.25em;
+        text-transform: uppercase;
+      }
+
+      .pw-body {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.6;
+        color: var(--body);
+      }
+
+      /* The CTA pill (part of the design, not a link here) */
+      .pw-cta {
+        position: absolute;
+        left: var(--pad-x);
+        bottom: var(--cta-bottom);
+        display: inline-flex;
+        padding: 15px calc(22px - 0.25em) 15px 22px;
+        border-radius: 999px;
+        background: #fff;
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1;
+        letter-spacing: 0.25em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      /* Prev / next: pinned (by the script) to the bottom-right corner of the resting card.
+       Sits above the card, so it stays put during the wipe. */
+      .pw-nav {
+        position: absolute;
+        bottom: var(--cta-bottom);
+        z-index: 3;
+        display: inline-flex;
+        gap: 10px;
+        opacity: 0;
+        transform: translateY(10px);
+        pointer-events: none;
+        transition:
+          opacity 520ms ease,
+          transform 600ms var(--ease-elegant);
+      }
+
+      .pw.text-in .pw-nav {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+        transition-delay: 760ms; /* lands just after the CTA */
+      }
+
+      .pw-nav-btn,
+      .pw-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        border: 0;
+        border-radius: 999px;
+        background: #fff;
+        color: #000;
+        cursor: pointer;
+        transition:
+          background-color 0.2s ease,
+          color 0.2s ease;
+      }
+
+      .pw-nav-btn {
+        width: 44px;
+        height: 44px;
+      }
+
+      .pw-nav-btn svg {
+        display: block;
+        width: 14px;
+        height: 14px;
+      }
+
+      .pw-nav-btn:hover,
+      .pw-close:hover {
+        background: #000;
+        color: #fff;
+      }
+
+      .pw-nav-btn:focus-visible,
+      .pw-close:focus-visible,
+      .pw-image:focus-visible {
+        outline: 1px solid #000;
+        outline-offset: 2px;
+      }
+
+      /* While switching, the CTA + nav stay anchored and visible, and the card stays opaque
+       so it can act as the wipe. */
+      .pw.switching .pw-cta,
+      .pw.switching .pw-nav {
+        opacity: 1 !important;
+        transform: translateY(0) !important;
+        transition: none !important;
+        pointer-events: auto !important;
+      }
+
+      .pw.switching .pw-card {
+        opacity: 1 !important;
+      }
+
+      /* Fade-out sub-phase: title + sections clear fast and together, so the text is gone by
+       the time the card covers the screen. The fade-in reuses the stagger from .text-in. */
+      .pw.switching.switch-out .pw-title,
+      .pw.switching.switch-out .pw-section {
+        transition:
+          opacity 240ms ease,
+          transform 280ms var(--ease-elegant) !important;
+        transition-delay: 0ms !important;
+      }
+
+      /* The photo: left / top / width / height set by the script (FLIP from the tile). */
+      .pw-image {
+        position: absolute;
+        z-index: 1;
+        overflow: hidden;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: #efefef;
+        will-change: left, top, width, height;
+        contain: layout paint size style;
+        opacity: 0; /* the tile fades in once its photo has loaded */
+        transition: opacity 600ms ease;
+      }
+
+      .pw-image.is-ready {
+        opacity: 1;
+      }
+
+      .pw-image:not(:disabled) {
+        cursor: pointer;
+      }
+
+      /* Top-aligned, so the square tile crops the bottom and the full photo is revealed as the
+       frame grows. */
+      .pw-image img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: 50% 0;
+        -webkit-user-drag: none;
+        user-select: none;
+        pointer-events: none;
+      }
+
+      /* Close: at the top-right corner of the photo (placed by the script), below the card,
+       so the wipe covers it too. */
+      .pw-close {
+        position: absolute;
+        z-index: 1;
+        width: 38px;
+        height: 38px;
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 360ms ease,
+          background-color 0.2s ease;
+      }
+
+      .pw.text-in .pw-close {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .pw-close span {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 14px;
+        height: 1.5px;
+        border-radius: 2px;
+        background: currentColor;
+      }
+
+      .pw-close span:nth-child(1) {
+        transform: translate(-50%, -50%) rotate(45deg);
+      }
+      .pw-close span:nth-child(2) {
+        transform: translate(-50%, -50%) rotate(-45deg);
+      }
+
+      @media (max-width: 900px) {
+        .pw {
+          --pad-x: 40px;
+          --pad-y: 56px;
+          --cta-bottom: 40px;
+        }
+
+        .pw-title {
+          margin-bottom: 36px;
+        }
+      }
+
+      /* Shorter screens keep fewer sections, so the copy never runs into the CTA */
+      @media (max-height: 880px) {
+        .pw:not(.is-stacked) .pw-section:nth-of-type(3) {
+          display: none;
+        }
+      }
+
+      @media (max-height: 700px) {
+        .pw:not(.is-stacked) .pw-section:nth-of-type(2) {
+          display: none;
+        }
+        .pw-title {
+          margin-bottom: 32px;
+        }
+      }
+
+      /* Stacked layout for narrow / portrait screens: photo on top, card along the bottom.
+       The wipe grows the card upwards over the photo. */
+      .pw.is-stacked {
+        --pad-x: 20px;
+        --pad-y: 28px;
+        --cta-bottom: 24px;
+      }
+
+      .pw.is-stacked .pw-title {
+        margin-bottom: 22px;
+        font-size: clamp(38px, 10.5vw, 72px);
+      }
+
+      .pw.is-stacked .pw-section {
+        max-width: 520px;
+        padding-bottom: 20px;
+        margin-bottom: 0;
+      }
+
+      .pw.is-stacked .pw-section:not(:nth-of-type(1)) {
+        display: none;
+      }
+
+      .pw.is-stacked .pw-cta {
+        padding-inline: 18px calc(18px - 0.25em);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .pw-card,
+        .pw-title,
+        .pw-section,
+        .pw-cta,
+        .pw-nav,
+        .pw-close {
+          transition-duration: 1ms !important;
+          transition-delay: 0ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- A single tile opens into the detail view (left card + right photo). The script fills the
+       card from PROJECTS and sizes everything to the viewport. -->
+    <div class="pw" id="detail">
+      <aside class="pw-card" id="detailCard">
+        <h1 class="pw-title"></h1>
+        <section class="pw-section">
+          <div class="pw-label"></div>
+          <p class="pw-body"></p>
+        </section>
+        <section class="pw-section">
+          <div class="pw-label"></div>
+          <p class="pw-body"></p>
+        </section>
+        <section class="pw-section">
+          <div class="pw-label"></div>
+          <p class="pw-body"></p>
+        </section>
+        <span class="pw-cta">Visit the live website</span>
+      </aside>
+
+      <button
+        class="pw-image"
+        id="detailImage"
+        type="button"
+        aria-label="Open project"
+        disabled
+      >
+        <img alt="" draggable="false" />
+      </button>
+
+      <button
+        class="pw-close"
+        id="detailClose"
+        type="button"
+        aria-label="Close project view"
+      >
+        <span></span><span></span>
+      </button>
+
+      <nav class="pw-nav" id="detailNav" aria-label="Project navigation">
+        <button
+          class="pw-nav-btn"
+          id="detailPrev"
+          type="button"
+          aria-label="Previous project"
+        >
+          <svg
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <path
+              d="M9 2.5 L4 7 L9 11.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button
+          class="pw-nav-btn"
+          id="detailNext"
+          type="button"
+          aria-label="Next project"
+        >
+          <svg
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <path
+              d="M5 2.5 L10 7 L5 11.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+      </nav>
+    </div>
+
+    <script>
+      /* Constants */
+      const DETAIL_MARGIN = 32; // px, margins around the right-side photo
+      const IMAGE_TOP = DETAIL_MARGIN; // px from the top (raise it to clear a fixed header)
+      const OPEN_DURATION = 720; // ms, photo grows from the tile to its final rect
+      const CLOSE_DURATION = 620; // ms, photo returns to the tile
+      const IMAGE_OPEN_DELAY = 180; // ms, wait before the tile starts moving
+      const TEXT_STAGGER = 450; // ms, extra wait after the photo lands before the text fades in
+      const EASE = "cubic-bezier(0.2, 0.7, 0.2, 1)";
+
+      const SWITCH_EXPAND_MS = 1200;
+      const SWITCH_RETRACT_MS = 1533;
+      const SWITCH_HOLD_MS = 167; // pause at full coverage before retracting
+      const SWITCH_EXPAND_EASE = "cubic-bezier(0.6, 0, 0.85, 0)"; // ease-in
+      const SWITCH_RETRACT_EASE = "cubic-bezier(0.15, 0.85, 0.25, 1)"; // ease-out
+      const SWITCH_TEXT_IN_DELAY = 60; // ms after the retract starts, fade the new text in
+
+      const TILE_WIDTH = 200; // px, the square tile (170 below 1024px, 140 below 640px)
+      const ENTRY_DELAY = 900; // ms the tile rests (after fading in) before it opens on load
+
+      const STACK_MIN_CARD = 480; // below this card width, stack the photo over the card
+      const STACK_MARGIN = 16; // photo margins in the stacked layout
+      const STACK_CARD_MIN = 360; // px, stacked card height (at least)
+      const STACK_CARD_SHARE = 0.42; // … or this share of the viewport height
+      const PHOTO_RATIO = 3 / 4; // photo frame width / height
+
+      /* Projects: swap the picsum.photos placeholders for your own portrait (3:4) photos. */
+      const PROJECTS = [
+        {
+          img: "cadence-1",
+          alt: "",
+          title: "Linen",
+          sections: [
+            {
+              label: "Web Design | Figma",
+              body: "A quiet storefront for a small linen label. Wide margins, slow pacing and one garment per screen, so the fabric sets the rhythm.",
+            },
+            {
+              label: "Art Direction | Photography",
+              body: "Pale walls, bare feet and soft daylight. Every image was shot in the same room, so the collection reads like a single afternoon.",
+            },
+            {
+              label: "Development | Webflow",
+              body: "A lean CMS for seasonal drops. The team adds pieces, notes and fabric details without ever touching the layout.",
+            },
+          ],
+        },
+        {
+          img: "cadence-2",
+          alt: "",
+          title: "Olive Grove",
+          sections: [
+            {
+              label: "Brand Identity | Illustrator",
+              body: "A visual identity for a family-run olive estate: a muted palette of stone, sage and dust, set in one calm typeface.",
+            },
+            {
+              label: "Web Design | Figma",
+              body: "Long chapters follow the harvest from the terraces to the press, with maps, field notes and portraits of the growers.",
+            },
+            {
+              label: "Development | Shopify",
+              body: "A small shop for oil, soap and preserves, with seasonal availability built into every product page.",
+            },
+          ],
+        },
+        {
+          img: "cadence-3",
+          alt: "",
+          title: "Pier in Winter",
+          sections: [
+            {
+              label: "Editorial Design | InDesign",
+              body: "A winter lookbook built around one coastal walk. Black and white throughout, with the sea as a constant grey horizon.",
+            },
+            {
+              label: "Art Direction | Styling",
+              body: "Heavy wool, soft scarves and a muted palette, with layers chosen for real weather rather than the studio.",
+            },
+            {
+              label: "Development | Webflow",
+              body: "A scrolling edition of the printed book, with full-bleed spreads that settle into place as each page arrives.",
+            },
+          ],
+        },
+        {
+          img: "cadence-4",
+          alt: "",
+          title: "Courtyard",
+          sections: [
+            {
+              label: "Web Design | Figma",
+              body: "A booking site for a whitewashed guesthouse. Large photographs, short sentences and a single path from arrival to reservation.",
+            },
+            {
+              label: "Photography | Daylight",
+              body: "Shot over two mornings as the shadows crossed the courtyard, so every room is shown in its best hour.",
+            },
+            {
+              label: "Development | Webflow",
+              body: "Rooms, rates and seasons live in one simple CMS, so the hosts can update availability from their phone.",
+            },
+          ],
+        },
+        {
+          img: "cadence-5",
+          alt: "",
+          title: "Stairwell",
+          sections: [
+            {
+              label: "Art Direction | Adobe",
+              body: "A campaign site for a tailoring collection, framed by curved plaster walls and long afternoon light.",
+            },
+            {
+              label: "Web Design | Figma",
+              body: "Each look sits on its own screen, and the details unfold slowly as you make your way down the page.",
+            },
+            {
+              label: "Motion | After Effects",
+              body: "Gentle fades and slow crossfades, timed to the pace of someone walking down a flight of stairs.",
+            },
+          ],
+        },
+        {
+          img: "cadence-6",
+          alt: "",
+          title: "Camel Coat",
+          sections: [
+            {
+              label: "E-commerce | Shopify",
+              body: "A focused shop for a single outerwear piece in three colours and four lengths, with nothing to distract from it.",
+            },
+            {
+              label: "Art Direction | Photography",
+              body: "Cream walls, camel wool and window light. One model in one room, photographed across a single day.",
+            },
+            {
+              label: "Copywriting | Editorial",
+              body: "Short, plain notes on fabric, fit and care, written to read like a conversation with the tailor.",
+            },
+          ],
+        },
+      ];
+
+      // Placeholder URLs: a small and a large version of each photo (3:4).
+      const srcFor = (p) => `https://picsum.photos/seed/${p.img}/1200/1600`;
+      const srcsetFor = (p) =>
+        `https://picsum.photos/seed/${p.img}/600/800 600w, https://picsum.photos/seed/${p.img}/1200/1600 1200w`;
+
+      const reducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      const ms = (v) => (reducedMotion ? 0 : v);
+
+      /* Elements */
+      const detail = document.getElementById("detail");
+      const detailCard = document.getElementById("detailCard");
+      const detailImage = document.getElementById("detailImage");
+      const detailImageImg = detailImage.querySelector("img");
+      const detailClose = document.getElementById("detailClose");
+      const detailTitle = detailCard.querySelector(".pw-title");
+      const detailSections = detailCard.querySelectorAll(".pw-section");
+      const detailNav = document.getElementById("detailNav");
+      const detailPrev = document.getElementById("detailPrev");
+      const detailNext = document.getElementById("detailNext");
+
+      let currentProjectIndex = 0;
+      let detailOpen = false;
+      let switching = false;
+      let activeAnim = null;
+      let textInTimer = null;
+      let openStartTimer = null;
+
+      // Preload every photo (after the first one) so a swap under the covering card is ready.
+      function preloadRest() {
+        PROJECTS.slice(1).forEach((p) => {
+          const im = new Image();
+          im.sizes = detailImageImg.sizes;
+          im.srcset = srcsetFor(p);
+          im.src = srcFor(p);
+        });
+      }
+
+      function setPhoto(p) {
+        detailImageImg.srcset = srcsetFor(p);
+        detailImageImg.sizes = "(max-width: 700px) 92vw, 45vw";
+        detailImageImg.src = srcFor(p);
+        detailImageImg.alt = p.alt;
+      }
+
+      function populateDetail(project) {
+        detailTitle.textContent = project.title;
+        detailSections.forEach((sectionEl, i) => {
+          const data = project.sections[i];
+          if (!data) {
+            sectionEl.style.display = "none";
+            return;
+          }
+          sectionEl.style.display = "";
+          sectionEl.querySelector(".pw-label").textContent = data.label;
+          sectionEl.querySelector(".pw-body").textContent = data.body;
+        });
+      }
+
+      /* Layout */
+
+      // Final rects for the photo and the card (card anchored bottom-left).
+      function computeLayout() {
+        const W = window.innerWidth;
+        const H = window.innerHeight;
+        const M = DETAIL_MARGIN;
+
+        // Side by side: the photo sits right with equal margins, the card ends one margin before it.
+        const imgH = H - IMAGE_TOP - M;
+        const imgW = imgH * PHOTO_RATIO;
+        const cardW = W - M - imgW - M;
+
+        if (cardW >= STACK_MIN_CARD) {
+          return {
+            stacked: false,
+            image: {
+              left: W - M - imgW,
+              top: IMAGE_TOP,
+              width: imgW,
+              height: imgH,
+            },
+            card: { width: Math.max(0, cardW), height: H },
+          };
+        }
+
+        // Stacked: the photo on top, the card along the bottom.
+        const cardH = Math.min(
+          H - IMAGE_TOP - 120,
+          Math.max(STACK_CARD_MIN, H * STACK_CARD_SHARE),
+        );
+        const S = STACK_MARGIN;
+        return {
+          stacked: true,
+          image: {
+            left: S,
+            top: IMAGE_TOP,
+            width: W - 2 * S,
+            height: H - cardH - S - IMAGE_TOP,
+          },
+          card: { width: W, height: cardH },
+        };
+      }
+
+      function tileRect() {
+        const vw = window.innerWidth;
+        const size = vw < 640 ? 140 : vw < 1024 ? 170 : TILE_WIDTH;
+        return {
+          left: (vw - size) / 2,
+          top: (window.innerHeight - size) / 2,
+          width: size,
+          height: size,
+        };
+      }
+
+      function setRect(el, r) {
+        el.style.left = `${r.left}px`;
+        el.style.top = `${r.top}px`;
+        el.style.width = `${r.width}px`;
+        el.style.height = `${r.height}px`;
+      }
+
+      function setCardSize(s) {
+        detailCard.style.width = `${s.width}px`;
+        detailCard.style.height = `${s.height}px`;
+      }
+
+      function applyCardLayout(layout) {
+        detail.classList.toggle("is-stacked", layout.stacked);
+        setCardSize(layout.card);
+
+        // Prev / next at the bottom-right of the resting card, mirroring the CTA's inset.
+        const padX =
+          parseFloat(getComputedStyle(detail).getPropertyValue("--pad-x")) ||
+          88;
+        detailNav.style.right = `${window.innerWidth - layout.card.width + padX}px`;
+
+        // Close button in the photo's top-right corner.
+        const im = layout.image;
+        detailClose.style.top = `${im.top + 14}px`;
+        detailClose.style.left = `${im.left + im.width - 14 - 38}px`;
+      }
+
+      /* Open: FLIP from the tile */
+      function openDetail() {
+        if (detailOpen) return;
+        detailOpen = true;
+        detailImage.disabled = true;
+        detailImage.setAttribute(
+          "aria-label",
+          PROJECTS[currentProjectIndex].title,
+        );
+
+        populateDetail(PROJECTS[currentProjectIndex]);
+        const start = detailImage.getBoundingClientRect();
+        const layout = computeLayout();
+        applyCardLayout(layout);
+        const finalRect = layout.image;
+
+        if (openStartTimer) clearTimeout(openStartTimer);
+        openStartTimer = setTimeout(() => {
+          openStartTimer = null;
+          if (activeAnim) activeAnim.cancel();
+          activeAnim = detailImage.animate(
+            [
+              {
+                left: `${start.left}px`,
+                top: `${start.top}px`,
+                width: `${start.width}px`,
+                height: `${start.height}px`,
+              },
+              {
+                left: `${finalRect.left}px`,
+                top: `${finalRect.top}px`,
+                width: `${finalRect.width}px`,
+                height: `${finalRect.height}px`,
+              },
+            ],
+            { duration: ms(OPEN_DURATION), easing: EASE, fill: "forwards" },
+          );
+
+          activeAnim.onfinish = () => {
+            setRect(detailImage, finalRect);
+            try {
+              activeAnim.cancel();
+            } catch (_) {}
+            activeAnim = null;
+
+            if (textInTimer) clearTimeout(textInTimer);
+            textInTimer = setTimeout(
+              () => detail.classList.add("text-in"),
+              ms(TEXT_STAGGER),
+            );
+          };
+        }, ms(IMAGE_OPEN_DELAY));
+      }
+
+      /* Switch: the card wipes over everything, the project swaps, the card retracts */
+      function switchProject(direction) {
+        if (!detailOpen || switching || activeAnim || openStartTimer) return;
+        switching = true;
+
+        const newIndex =
+          (currentProjectIndex + direction + PROJECTS.length) % PROJECTS.length;
+        const newProject = PROJECTS[newIndex];
+
+        if (textInTimer) {
+          clearTimeout(textInTimer);
+          textInTimer = null;
+        }
+
+        detail.classList.add("switching", "switch-out");
+        detail.classList.remove("text-in"); // fast simultaneous fade-out of title + sections
+
+        const r = detailCard.getBoundingClientRect();
+        const original = { width: r.width, height: r.height };
+        const cover = { width: window.innerWidth, height: window.innerHeight };
+        const frame = (s) => ({
+          width: `${s.width}px`,
+          height: `${s.height}px`,
+        });
+
+        // Phase A: the card expands to cover the screen (width side by side, height stacked).
+        const expandAnim = detailCard.animate([frame(original), frame(cover)], {
+          duration: ms(SWITCH_EXPAND_MS),
+          easing: SWITCH_EXPAND_EASE,
+          fill: "forwards",
+        });
+
+        expandAnim.onfinish = () => {
+          setCardSize(cover);
+          try {
+            expandAnim.cancel();
+          } catch (_) {}
+
+          // Swap photo + text while the card covers the stage.
+          setPhoto(newProject);
+          populateDetail(newProject);
+          detailImage.setAttribute("aria-label", newProject.title);
+          currentProjectIndex = newIndex;
+
+          // Hold at full coverage briefly, then retract.
+          setTimeout(() => {
+            const retractAnim = detailCard.animate(
+              [frame(cover), frame(original)],
+              {
+                duration: ms(SWITCH_RETRACT_MS),
+                easing: SWITCH_RETRACT_EASE,
+                fill: "forwards",
+              },
+            );
+
+            // Fade the new text in just after the retract begins; removing `switch-out`
+            // restores the default stagger from `.text-in`.
+            textInTimer = setTimeout(() => {
+              detail.classList.remove("switch-out");
+              detail.classList.add("text-in");
+            }, ms(SWITCH_TEXT_IN_DELAY));
+
+            retractAnim.onfinish = () => {
+              setCardSize(original);
+              try {
+                retractAnim.cancel();
+              } catch (_) {}
+              detail.classList.remove("switching", "switch-out");
+              switching = false;
+            };
+          }, ms(SWITCH_HOLD_MS));
+        };
+      }
+
+      /* Close: back to the tile */
+      function closeDetail() {
+        if (!detailOpen || switching) return;
+        if (openStartTimer) {
+          clearTimeout(openStartTimer);
+          openStartTimer = null;
+        }
+
+        // Fade the text out first; `closing` zeros the stagger so the card empties in sync.
+        detail.classList.add("closing");
+        detail.classList.remove("text-in");
+        if (textInTimer) {
+          clearTimeout(textInTimer);
+          textInTimer = null;
+        }
+
+        const c = detailImage.getBoundingClientRect();
+        const endRect = tileRect();
+
+        if (activeAnim) activeAnim.cancel();
+        activeAnim = detailImage.animate(
+          [
+            {
+              left: `${c.left}px`,
+              top: `${c.top}px`,
+              width: `${c.width}px`,
+              height: `${c.height}px`,
+            },
+            {
+              left: `${endRect.left}px`,
+              top: `${endRect.top}px`,
+              width: `${endRect.width}px`,
+              height: `${endRect.height}px`,
+            },
+          ],
+          { duration: ms(CLOSE_DURATION), easing: EASE, fill: "forwards" },
+        );
+
+        activeAnim.onfinish = () => {
+          setRect(detailImage, endRect);
+          try {
+            activeAnim.cancel();
+          } catch (_) {}
+          activeAnim = null;
+          detail.classList.remove("closing");
+          detailOpen = false;
+          detailImage.disabled = false;
+          detailImage.setAttribute("aria-label", "Open project");
+        };
+      }
+
+      /* Wire it up */
+      detailImage.addEventListener("click", () => {
+        if (!detailOpen && !activeAnim) openDetail();
+      });
+      detailClose.addEventListener("click", closeDetail);
+      detailPrev.addEventListener("click", () => switchProject(-1));
+      detailNext.addEventListener("click", () => switchProject(+1));
+
+      document.addEventListener("keydown", (e) => {
+        if (!detailOpen) return;
+        if (e.key === "Escape") closeDetail();
+        else if (e.key === "ArrowRight") switchProject(+1);
+        else if (e.key === "ArrowLeft") switchProject(-1);
+      });
+
+      // Keep the layout aligned if the window changes.
+      window.addEventListener("resize", () => {
+        if (activeAnim || switching) return;
+        if (detailOpen) {
+          const layout = computeLayout();
+          applyCardLayout(layout);
+          setRect(detailImage, layout.image);
+        } else {
+          setRect(detailImage, tileRect());
+        }
+      });
+
+      // Start: the first project's photo as a single centred tile, then open it.
+      setPhoto(PROJECTS[0]);
+      setRect(detailImage, tileRect());
+      applyCardLayout(computeLayout());
+
+      // Wait for the photo (or 1.5s at most) before starting.
+      const ENTRANCE_IMG_TIMEOUT_MS = 1500;
+      const firstLoad = Promise.race([
+        detailImageImg.complete && detailImageImg.naturalWidth > 0
+          ? Promise.resolve()
+          : new Promise((res) => {
+              detailImageImg.addEventListener("load", res, { once: true });
+              detailImageImg.addEventListener("error", res, { once: true });
+            }),
+        new Promise((res) => setTimeout(res, ENTRANCE_IMG_TIMEOUT_MS)),
+      ]);
+      firstLoad.then(() => {
+        detailImage.classList.add("is-ready");
+        preloadRest();
+        setTimeout(openDetail, ms(ENTRY_DELAY));
+      });
+    </script>
+  </body>
+</html>

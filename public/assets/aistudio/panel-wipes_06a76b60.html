@@ -1,0 +1,466 @@
+<!doctype html>
+<!--
+  Panel Wipes
+  A pinned, scroll-scrubbed project carousel. Every project after the first is a
+  full-screen colour panel carrying its photo; during its transition the panel is revealed
+  from the bottom edge upward (clip-path: inset(var(--reveal) 0 0 0)), while the left and
+  right title columns push up one screen height, so the next title rises with the wipe.
+  When scrolling stops, Lenis softly snaps to the nearest project.
+
+  Dependencies: GSAP 3.15 + ScrollTrigger, Lenis 1.3 (smooth scroll), from jsDelivr.
+
+  Tweak (CONFIG in the script):
+    - vhPerUnit: 180 → scroll height per project transition, in vh
+    - panelColors: alternating panel backgrounds (#FFFFFF / #EFEFEF)
+    - snapDelay: 140ms of stillness before snapping; snapDuration: 0.7s, ease-out cubic
+    - lenis: lerp 0.1 (smoothness)
+    - narrowBelow: 768px → titles move above and below the photo
+    - PROJECTS: titles, sub-lines and images
+    - .pw-stage --img-w: photo width (3:4 portrait)
+
+  From the Studio Monet site (own project).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Panel Wipes</title>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/lenis@1.3.26/dist/lenis.css"
+    />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #fff;
+        color: #000;
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          Helvetica,
+          Arial,
+          sans-serif;
+      }
+
+      .pw {
+        position: relative;
+        width: 100%;
+        /* height is set by the script: (projects − 1) × vhPerUnit */
+      }
+
+      .pw-stage {
+        --img-w: min(49.5vh, 40vw); /* 3:4 photo, about 66vh tall */
+        position: relative;
+        width: 100%;
+        height: 100vh;
+        overflow: hidden;
+        background: #fff;
+      }
+
+      @media (max-width: 767px) {
+        .pw-stage {
+          --img-w: min(72vw, 42vh);
+        }
+      }
+
+      /* Project 1's photo sits on the stage itself, the others inside their panels. */
+      .pw-base {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+      }
+
+      .pw-img {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: var(--img-w);
+        max-width: none;
+        aspect-ratio: 3 / 4;
+        height: auto;
+        object-fit: cover;
+        border-radius: 6px;
+        transform: translate(-50%, -50%);
+        user-select: none;
+        -webkit-user-drag: none;
+      }
+
+      /* Panels: full-stage colour blocks carrying the next photo, revealed bottom → top. */
+      .pw-panels {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+      }
+
+      .pw-panel {
+        position: absolute;
+        inset: 0;
+        /* --reveal goes 100% (hidden) → 0% (fully shown) */
+        clip-path: inset(var(--reveal, 100%) 0 0 0);
+        will-change: clip-path;
+      }
+
+      /* Titles: a left and a right column. Each side is a zero-size anchor at the stage
+       centre, offset to the margins (--sx / --sy, set by the script); the column inside
+       is moved vertically by GSAP. */
+      .pw-title {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        pointer-events: none;
+      }
+
+      .pw-side {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(var(--sx, 0px), var(--sy, 0px));
+      }
+
+      .pw-col {
+        position: absolute;
+        left: 0;
+        top: 0;
+        will-change: transform;
+      }
+
+      /* One cell per project, stacked one slot (the stage height) apart. */
+      .pw-cell {
+        position: absolute;
+        left: 0;
+        top: 0;
+        text-align: center;
+        transform: translate(-50%, -50%)
+          translateY(calc(var(--i) * var(--slot, 100vh)));
+      }
+
+      .pw-word {
+        font-size: clamp(1rem, 1.5vw, 1.55rem);
+        font-weight: 500;
+        line-height: 0.95;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      .pw-sub {
+        position: absolute;
+        top: 100%;
+        left: 50%;
+        margin-top: 0.7em;
+        font-size: clamp(0.72rem, 0.95vw, 0.95rem);
+        letter-spacing: 0.08em;
+        white-space: nowrap;
+        transform: translateX(-50%);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- One tall section; its stage is pinned and scrubbed. The script builds the images,
+       panels and title columns from PROJECTS. -->
+    <main class="pw" data-experience>
+      <div class="pw-stage" data-stage>
+        <div class="pw-base" data-base></div>
+        <div class="pw-panels" data-panels></div>
+        <div class="pw-title" data-title></div>
+      </div>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/ScrollTrigger.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lenis@1.3.26/dist/lenis.min.js"></script>
+    <script>
+      gsap.registerPlugin(ScrollTrigger);
+
+      const CONFIG = {
+        vhPerUnit: 180, // scroll height per timeline unit (vh)
+        projStep: 1.0, // timeline units per project transition
+        panelColors: ["#FFFFFF", "#EFEFEF"], // alternates per project
+        snapDelay: 140, // ms of scroll stillness before snapping
+        snapDuration: 0.7, // s, soft settle onto a project
+        lenis: { lerp: 0.1, smoothWheel: true, wheelMultiplier: 1 },
+        narrowBelow: 768, // below this width the titles stack above/below the photo
+      };
+
+      // Swap the picsum.photos placeholders for your own 3:4 portrait images.
+      const PROJECTS = [
+        {
+          left: "Project",
+          right: "Camel Coat",
+          date: "12/01/2026",
+          discipline: "Art Direction",
+          image: "https://picsum.photos/seed/cadence-1/1200/1600",
+          alt: "",
+        },
+        {
+          left: "Lavender",
+          right: "Rows",
+          date: "04/03/2026",
+          discipline: "Photography",
+          image: "https://picsum.photos/seed/cadence-2/1200/1600",
+          alt: "",
+        },
+        {
+          left: "The",
+          right: "Linen Cape",
+          date: "21/04/2026",
+          discipline: "Editorial",
+          image: "https://picsum.photos/seed/cadence-3/1200/1600",
+          alt: "",
+        },
+        {
+          left: "Pier",
+          right: "In Winter",
+          date: "09/06/2026",
+          discipline: "Campaign",
+          image: "https://picsum.photos/seed/cadence-4/1200/1600",
+          alt: "",
+        },
+        {
+          left: "Spiral",
+          right: "Stair",
+          date: "18/08/2026",
+          discipline: "Creative Direction",
+          image: "https://picsum.photos/seed/cadence-5/1200/1600",
+          alt: "",
+        },
+      ];
+
+      const N = PROJECTS.length;
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      /* Build the DOM from PROJECTS ------------------------------------------- */
+
+      const experienceEl = document.querySelector("[data-experience]");
+      const stage = document.querySelector("[data-stage]");
+      const baseEl = document.querySelector("[data-base]");
+      const panelsEl = document.querySelector("[data-panels]");
+      const titleEl = document.querySelector("[data-title]");
+
+      const panelColor = (i) =>
+        CONFIG.panelColors[i % CONFIG.panelColors.length];
+
+      function makeImg(p) {
+        const img = document.createElement("img");
+        img.className = "pw-img";
+        img.src = p.image;
+        img.alt = p.alt;
+        img.width = 1200;
+        img.height = 1600;
+        img.decoding = "async";
+        return img;
+      }
+
+      // Project 1 sits on the stage itself.
+      const firstImg = makeImg(PROJECTS[0]);
+      baseEl.appendChild(firstImg);
+
+      // One panel per project from index 1: a full-stage colour block with the photo.
+      const panelEls = PROJECTS.slice(1).map((p, i) => {
+        const idx = i + 1;
+        const panel = document.createElement("div");
+        panel.className = "pw-panel";
+        panel.style.background = panelColor(idx);
+        panel.style.zIndex = String(idx); // later panels reveal over earlier ones
+        panel.appendChild(makeImg(p));
+        panelsEl.appendChild(panel);
+        return panel;
+      });
+
+      // Title carousel: a left and a right column, one cell per project.
+      const cells = (side) =>
+        PROJECTS.map(
+          (p, i) => `
+        <div class="pw-cell" style="--i:${i}">
+          <div class="pw-word">${side === "left" ? p.left : p.right}</div>
+          <div class="pw-sub">${side === "left" ? p.date : p.discipline}</div>
+        </div>`,
+        ).join("");
+
+      titleEl.innerHTML = `
+      <div class="pw-side pw-side--left"><div class="pw-col">${cells("left")}</div></div>
+      <div class="pw-side pw-side--right"><div class="pw-col">${cells("right")}</div></div>
+    `;
+      const sideL = titleEl.querySelector(".pw-side--left");
+      const sideR = titleEl.querySelector(".pw-side--right");
+      const cols = [...titleEl.querySelectorAll(".pw-col")];
+
+      /* Smooth scroll (Lenis) wired into GSAP's ticker + ScrollTrigger -------- */
+
+      let lenis = null;
+      if (!reduceMotion) {
+        lenis = new Lenis(CONFIG.lenis);
+        lenis.on("scroll", ScrollTrigger.update);
+        gsap.ticker.add((time) => lenis.raf(time * 1000));
+        gsap.ticker.lagSmoothing(0);
+      }
+
+      /* Layout ---------------------------------------------------------------- */
+
+      const cw = () => document.documentElement.clientWidth;
+      const ch = () => document.documentElement.clientHeight;
+
+      let layout = {};
+
+      function computeLayout() {
+        const slot = stage.offsetHeight || ch();
+        document.documentElement.style.setProperty("--slot", `${slot}px`);
+        const w = firstImg.offsetWidth;
+        const h = firstImg.offsetHeight;
+
+        if (cw() < CONFIG.narrowBelow) {
+          // Narrow screens: centred in the bands above and below the photo.
+          const y = (h / 2 + slot / 2) / 2;
+          sideL.style.cssText = `--sx: 0px; --sy: ${-y}px`;
+          sideR.style.cssText = `--sx: 0px; --sy: ${y}px`;
+        } else {
+          // Centred in the margin between the photo edge and the viewport edge.
+          const x = (w / 2 + cw() / 2) / 2;
+          sideL.style.cssText = `--sx: ${-x}px; --sy: 0px`;
+          sideR.style.cssText = `--sx: ${x}px; --sy: 0px`;
+        }
+        layout = { slot };
+      }
+
+      /* Project scroll (scrubbed): carousel + panel wipes --------------------- */
+
+      let st = null;
+      let projectTL = null;
+      let projectProgresses = [];
+
+      function buildProjectScroll() {
+        const { projStep } = CONFIG;
+        const projDur = (N - 1) * projStep;
+        const slot = layout.slot;
+
+        experienceEl.style.height = `${projDur * CONFIG.vhPerUnit}vh`;
+
+        gsap.set(cols, { y: 0 });
+        panelEls.forEach((p) => p.style.setProperty("--reveal", "100%"));
+
+        projectTL = gsap.timeline({
+          defaults: { ease: "none" },
+          scrollTrigger: {
+            trigger: experienceEl,
+            start: "top top",
+            end: "bottom bottom",
+            scrub: true,
+            pin: stage,
+            pinSpacing: false,
+            invalidateOnRefresh: true,
+          },
+        });
+        st = projectTL.scrollTrigger;
+
+        // Left and right title columns: one continuous vertical push.
+        projectTL.to(
+          cols,
+          { y: -(N - 1) * slot, ease: "none", duration: projDur },
+          0,
+        );
+
+        // Panel wipes: reveal each panel bottom → top during its transition.
+        panelEls.forEach((panel, i) => {
+          const proxy = { v: 100 };
+          projectTL.to(
+            proxy,
+            {
+              v: 0,
+              ease: "none",
+              duration: projStep,
+              onUpdate: () =>
+                panel.style.setProperty("--reveal", `${proxy.v}%`),
+            },
+            i * projStep,
+          );
+        });
+
+        // Snap targets: evenly spaced, one per project.
+        projectProgresses = PROJECTS.map((_, k) => k / (N - 1));
+        ScrollTrigger.refresh();
+      }
+
+      /* Soft snap: settles onto the nearest project once scrolling stops ------ */
+
+      let snapTimer;
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+
+      function trySnap() {
+        if (!st || !lenis) return;
+        const range = st.end - st.start;
+        if (range <= 0) return;
+        const p = (lenis.scroll - st.start) / range;
+
+        let nearest = projectProgresses[0];
+        for (const pp of projectProgresses) {
+          if (Math.abs(pp - p) < Math.abs(nearest - p)) nearest = pp;
+        }
+        const target = st.start + nearest * range;
+        if (Math.abs(target - lenis.scroll) < 1.5) return; // already aligned
+
+        lenis.scrollTo(target, {
+          duration: CONFIG.snapDuration,
+          easing: easeOutCubic,
+        });
+      }
+
+      // Lenis emits a scroll event every frame (its own snap tween and momentum included),
+      // so this debounce waits for everything to settle; scrolling mid-snap re-debounces.
+      if (lenis) {
+        lenis.on("scroll", () => {
+          clearTimeout(snapTimer);
+          snapTimer = setTimeout(trySnap, CONFIG.snapDelay);
+        });
+      }
+
+      /* Boot ------------------------------------------------------------------ */
+
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      window.scrollTo(0, 0);
+      if (lenis) lenis.scrollTo(0, { immediate: true });
+      computeLayout();
+      buildProjectScroll();
+
+      // Re-measure once the first photo has its real size.
+      firstImg.addEventListener("load", () => computeLayout(), { once: true });
+
+      /* Responsive rebuild on real width changes (ignores the mobile address-bar
+       height jitter) and large height changes. */
+
+      let lastW = window.innerWidth;
+      let lastH = window.innerHeight;
+      let resizeTimer;
+      window.addEventListener("resize", () => {
+        const dh = Math.abs(window.innerHeight - lastH);
+        if (window.innerWidth === lastW && dh < 150) return;
+        lastW = window.innerWidth;
+        lastH = window.innerHeight;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(rebuild, 200);
+      });
+
+      function rebuild() {
+        const progress = st ? st.progress : 0;
+        if (projectTL) {
+          st.kill(true);
+          projectTL.kill();
+        }
+        computeLayout();
+        buildProjectScroll();
+        // Keep the visitor on the same project after the rebuild.
+        const target = st.start + progress * (st.end - st.start);
+        window.scrollTo(0, target);
+        if (lenis) lenis.scrollTo(target, { immediate: true });
+      }
+    </script>
+  </body>
+</html>

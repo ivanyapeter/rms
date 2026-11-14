@@ -1,0 +1,184 @@
+<!doctype html>
+<!--
+  Scroll Text Reveal
+  A passage of text lights up character by character, from light grey to black in
+  reading order, as it scrolls up the screen. The lit point follows the scroll position,
+  so scrolling back dims the text again.
+
+  Dependencies: none (plain JavaScript and CSS).
+
+  Tweak:
+    - START: 2/3 → the reveal begins when the text's top reaches 2/3 down the viewport
+    - END: 1/3 → the text is fully lit when its bottom reaches 1/3 down the viewport
+    - .str-char color: rgb(0 0 0 / 0.16) dim, #000 lit; transition 120ms linear
+    - .str padding: room above and below so the reveal can run from start to end
+
+  From The Direct site (own project), the statement reveal of "The Direct 1.0".
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scroll Text Reveal</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #fff;
+        color: #000;
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          Helvetica,
+          Arial,
+          sans-serif;
+      }
+
+      /* White space above and below so the reveal can run fully. */
+      .str {
+        padding: 75vh clamp(16px, 2.5vw, 32px) 80vh;
+      }
+
+      .str-text {
+        max-width: 900px;
+        margin: 0 auto;
+        font-size: clamp(22px, 2vw + 2px, 30px);
+        line-height: 1.7;
+      }
+
+      .str-text p {
+        margin: 0;
+      }
+      .str-text p + p {
+        margin-top: 1.1em;
+      }
+
+      /* Characters start light grey and switch to black in reading order. */
+      .str-char {
+        color: rgb(0 0 0 / 0.16);
+        transition: color 120ms linear;
+      }
+
+      .str-char.is-lit {
+        color: #000;
+      }
+
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .str-char {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <section class="str">
+      <div class="str-text">
+        <p>
+          A collection of motion for the web, gathered slowly and rebuilt with
+          care. Scroll effects, text reveals and quiet transitions, each one
+          ready to open, study and take home.
+        </p>
+        <p>
+          Good motion is rarely loud. It is the half second a photograph takes
+          to settle, the way a line of type steps forward as you reach it, the
+          pause before one page gives way to the next. It shows you where to
+          look, and then it lets you go.
+        </p>
+        <p>
+          Every piece here begins as something seen and admired, then is
+          stripped back to what makes it move. Borrow the timing, change the
+          easing, make it your own. Nothing here asks for attention; it simply
+          moves at its own pace.
+        </p>
+      </div>
+    </section>
+
+    <script>
+      (() => {
+        const START = 2 / 3; // × viewport height: reveal starts when the text top is here
+        const END = 1 / 3; // × viewport height: fully revealed when the text bottom is here
+
+        const block = document.querySelector(".str-text");
+        if (!block) return;
+
+        // Rebuild each paragraph as one span per character, in one reading-order list
+        // across the whole passage. A visually hidden copy is what screen readers read.
+        const chars = [];
+        block.querySelectorAll("p").forEach((paragraph) => {
+          const text = paragraph.textContent.replace(/\s+/g, " ").trim();
+          const visual = document.createElement("span");
+          visual.setAttribute("aria-hidden", "true");
+
+          [...text].forEach((character) => {
+            const span = document.createElement("span");
+            span.className = "str-char";
+            span.textContent = character;
+            visual.append(span);
+            chars.push(span);
+          });
+
+          const readable = document.createElement("span");
+          readable.className = "visually-hidden";
+          readable.textContent = text;
+
+          paragraph.replaceChildren(readable, visual);
+        });
+
+        // Reduced motion: show the text fully lit.
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          chars.forEach((span) => span.classList.add("is-lit"));
+          return;
+        }
+
+        let lit = 0;
+
+        const update = () => {
+          const start = window.innerHeight * START;
+          const end = window.innerHeight * END;
+          const { top, height } = block.getBoundingClientRect();
+
+          // 0 when the top is at the start line, 1 when the bottom is at the end line
+          const progress = Math.min(
+            Math.max((start - top) / (start - end + height), 0),
+            1,
+          );
+          const target = Math.round(progress * chars.length);
+
+          // Only touch the characters that change state
+          while (lit < target) chars[lit++].classList.add("is-lit");
+          while (lit > target) chars[--lit].classList.remove("is-lit");
+        };
+
+        let queued = false;
+        const onScroll = () => {
+          if (queued) return;
+          queued = true;
+          requestAnimationFrame(() => {
+            queued = false;
+            update();
+          });
+        };
+
+        addEventListener("scroll", onScroll, { passive: true });
+        addEventListener("resize", onScroll);
+        update();
+      })();
+    </script>
+  </body>
+</html>

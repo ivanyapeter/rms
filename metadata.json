@@ -1,0 +1,6 @@
+{
+  "name": "RE Massage Studio — Luxury Spa & Wellness Bali",
+  "description": "Sanctuary of tranquility in Seminyak, Bali offering traditional Balinese massages, restorative body scrubs, facials, and WhatsApp booking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
